@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Landfall: guess the countries of the world</title>
+<meta name="description" content="Guess all the countries of the world by name, flag, capital or place, on a living atlas you can zoom into: waves, forests, farms and cities.">
+<meta name="theme-color" content="#cfe6ea">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/signika-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-screen="loading">
+<div id="map" aria-label="World map"></div>
+
+<div id="loading" role="status"><p>Painting the world</p><i></i></div>
+
+<main id="start" class="page" hidden>
+  <header>
+    <h1>Landfall</h1>
+    <p>Guess the countries of the world on an atlas you can zoom into, down to the trees.</p>
+  </header>
+  <form id="setup">
+    <fieldset><legend>Show me</legend><div class="picks" id="p-prompt"></div></fieldset>
+    <fieldset><legend>and I’ll</legend><div class="picks" id="p-answer"></div>
+      <div class="style" id="p-style"></div></fieldset>
+    <fieldset><legend>Where</legend><div class="chips" id="p-region"></div></fieldset>
+    <fieldset><legend>How many</legend><div class="chips" id="p-count"></div></fieldset>
+    <label class="check"><input type="checkbox" id="partial"><span>Include Kosovo and Taiwan, which are not UN members</span></label>
+    <div class="go"><button class="primary" type="submit" id="go"></button><p id="best"></p></div>
+  </form>
+  <div class="also">
+    <button type="button" id="go-recall"><b>Name them all</b><span>Type every country you can remember</span></button>
+    <button type="button" id="go-explore"><b>Just explore</b><span>Wander the atlas with labels on</span></button>
+  </div>
+</main>
+
+<section id="play" hidden>
+  <div id="ask" aria-live="polite"></div>
+  <div id="tray"></div>
+</section>
+
+<section id="explore" hidden>
+  <div class="bar"><button type="button" class="quiet" data-home>Back</button>
+    <form id="find" role="search"><input list="all" id="find-in" placeholder="Go to a country" aria-label="Go to a country" autocomplete="off"><datalist id="all"></datalist></form></div>
+  <article id="place" hidden></article>
+</section>
+
+<section id="end" class="page" hidden></section>
+
+<div id="toast" role="status"></div>
+
+<div id="tools">
+  <div class="group"><button type="button" id="zin" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></button><button type="button" id="zout" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button><button type="button" id="zfit" aria-label="See the whole area" title="See the whole area"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M3.5 10h13M10 3.5c2.4 2 2.4 11 0 13c-2.4-2-2.4-11 0-13"/></svg></button></div>
+  <div class="group"><button type="button" id="snd" aria-pressed="true" aria-label="Sound" title="Sound"><svg viewBox="0 0 20 20"><path d="M3.5 8v4h3l4 3.5v-11L6.500 8zM13.500 7.500q2 2.500 0 5M15.700 5.500q3.600 4.500 0 9"/></svg></button><button type="button" id="mot" aria-pressed="true" aria-label="Moving water" title="Moving water"><svg viewBox="0 0 20 20"><path d="M2.500 7.500q2.500-3 5 0t5 0t5 0M2.500 12.500q2.500-3 5 0t5 0t5 0"/></svg></button></div>
+</div>
+<details id="credits"><summary>Map data</summary><p>Land cover <a href="https://esa-worldcover.org">© ESA WorldCover 2021</a>, contains modified Copernicus Sentinel data. Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a> (SRTM, GMTED2010, ETOPO1 and others). Coastlines, borders, rivers, places: <a href="https://www.naturalearthdata.com">Natural Earth</a>. Flags: Wikimedia Commons. Map engine: <a href="https://maplibre.org">MapLibre</a>. Borders follow UN recognition where possible and do not express an opinion.</p></details>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
