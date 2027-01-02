@@ -1,196 +1,109 @@
+// Start-up, moving between screens, settings and help.
 import { createWorld } from './map.js';
 import { sound } from './sound.js';
-import { CONTINENTS, PROMPTS, ANSWERS, TRIES, Round, pool, judge, recall, twin } from './logic.js';
+import { $, $$, app, body, store, setting, phone, touch, tap, Tap, pagePad, playPad, toast, untip, share, home as address, openDialog, plural, icon } from './ui.js';
+import { SKILLS, CONTINENTS, MODES, PROMPTS, ANSWERS, pool, makeDistance, fromLink } from './logic.js';
 
-const $ = s => document.querySelector(s), body = document.body, esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('landfall.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('landfall.' + k, JSON.stringify(v)); } catch { /* private window */ } } };
-const phone = () => innerWidth <= 860;
-const flag = (id, cls = '') => `<img class="flag ${cls}" src="flags/${id.toLowerCase()}.svg" alt="">`;
-const GREEN = '#1a8250', AMBER = '#b86a06', RED = '#c43d30';
-
-const all = await fetch('data/countries.json').then(r => r.json()), byId = new Map(all.map(c => [c.id, c]));
-let world, round, memory, screen, wait, setup = { prompt: 'flag', answer: 'place', style: 'type', region: 'world', count: 10, partial: true, ...store.get('setup', {}) };
-const list = () => pool(all, { region: setup.region, partial: setup.partial });
-
-/* ------------------------------------------------ start */
-const PIN = '<svg viewBox="0 0 36 36"><path d="M18 31c-6-8-9-12-9-17a9 9 0 0 1 18 0c0 5-3 9-9 17z"/><circle cx="18" cy="14" r="3.200"/></svg>', MAP = '<svg viewBox="0 0 36 36"><path d="M5 9l8-3 10 3 8-3v21l-8 3-10-3-8 3zM13 6v21M23 9v21"/></svg>';
-const eg = byId.get(['TN', 'PE', 'JP', 'KE', 'GR', 'CA'][new Date().getDate() % 6]);
-const sample = { name: `<i class="eg">${esc(eg.n)}</i>`, flag: `<i class="eg"><img src="flags/${eg.id.toLowerCase()}.svg" alt=""></i>`, capital: `<i class="eg">${esc(eg.cap[0])}</i>`, place: `<i class="eg">${PIN}</i>` };
-const radios = (host, name, entries, art) => { $(host).innerHTML = entries.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}"><span>${art ? art(v) : ''}${esc(t)}</span></label>`).join(''); };
-radios('#p-prompt', 'prompt', ['name', 'flag', 'capital', 'place'].map(k => [k, PROMPTS[k]]), v => sample[v]);
-radios('#p-answer', 'answer', ['place', 'name', 'flag', 'capital'].map(k => [k, ANSWERS[k]]), v => v === 'place' ? `<i class="eg">${MAP}</i>` : sample[v]);
-radios('#p-region', 'region', Object.entries(CONTINENTS));
-
-function drawSetup(moved) {
-  if (setup.prompt === setup.answer) setup.answer = setup.prompt === 'place' ? 'name' : 'place';
-  const n = list().length; if (setup.count && setup.count >= n) setup.count = 0;
-  radios('#p-count', 'count', [10, 20, 50].filter(c => c < n).concat(0).map(c => [c, c || `All ${n}`]));
-  const typed = ['name', 'capital'].includes(setup.answer);
-  $('#p-style').innerHTML = typed ? [['type', 'Type it'], ['choose', 'Choose from four']].map(([v, t]) => `<label><input type="radio" name="style" value="${v}">${t}</label>`).join('') : '';
-  for (const k of ['prompt', 'answer', 'region', 'count', 'style']) document.querySelectorAll(`[name=${k}]`).forEach(i => { i.checked = i.value === String(setup[k]); if (k === 'answer') i.disabled = i.value === setup.prompt; });
-  $('#partial').checked = setup.partial; $('#go').textContent = `Start with ${setup.count || n} countries`;
-  const b = store.get('best', {})[bestKey(setup)]; $('#best').textContent = b != null ? `Your best at this: ${b}%` : '';
-  store.set('setup', { ...setup, ids: undefined }); if (moved === 'region') { world.spin = setup.region === 'world'; world.view(setup.region, pagePad(), 1300); }
+const json = f => fetch(f).then(r => { if (!r.ok) throw new Error(f); return r.json(); });
+let world;
+try {
+  const [all, table] = await Promise.all([json('data/countries.json'), json('data/dist.json')]);
+  app.all = all; all.forEach(c => app.byId.set(c.id, c)); app.km = makeDistance(all, table);
+  world = app.world = await createWorld('map', all, { palette: app.settings.safe ? 'safe' : 'plain', progress: f => $('#loading').style.setProperty('--done', f) });
+} catch (e) {
+  console.error(e); const gl = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } })();
+  $('#loading').innerHTML = `<p>The map could not load.</p><p class="small">${gl ? 'Check your connection, then try again.' : 'This browser can’t draw the map because WebGL is off or missing. Try a recent Chrome, Safari, Firefox or Edge.'}</p><button type="button" class="primary">Try again</button>`; $('#loading button').onclick = () => location.reload(); throw e;
 }
-const bestKey = s => [s.prompt, s.answer, s.answer === 'place' || s.answer === 'flag' ? '' : s.style, s.region, s.count].join('/');
-$('#setup').addEventListener('change', e => { const { name, value, id, checked } = e.target; if (id === 'partial') setup.partial = checked; else setup[name] = name === 'count' ? +value : value; const f = `[name=${name}][value="${value}"]`; drawSetup(name); if (name) $(f)?.focus({ preventScroll: true }); });
-$('#setup').addEventListener('submit', e => { e.preventDefault(); play({ ...setup }); });
-$('#go-recall').onclick = () => playMemory(); $('#go-explore').onclick = () => explore();
+const { map } = world;
+const { quiz, play, place, keys, drawSetup, setup } = await import('./quiz.js'), { mystery, playMystery, pickOnMap, dailyNote } = await import('./mystery.js'), { atlas, explore, card, cardOpen, wireExplore, drawRecall, recallRegion, drawProgress, known } = await import('./atlas.js');
 
 /* ------------------------------------------------ screens */
-function pagePad() { return phone() ? { top: 0, left: 0, right: 0, bottom: innerHeight * .6 } : { left: Math.min(520, innerWidth * .44), top: 0, right: 0, bottom: 0 }; }
-function playPad() { const a = $('#ask').offsetHeight || 170, t = $('#tray').offsetHeight || 0; return phone() ? { top: a + 22, bottom: t + 30, left: 14, right: 14 } : { top: 24, bottom: t + 34, left: 376, right: 66 }; }
-function show(s) {
-  screen = body.dataset.screen = s; for (const k of ['start', 'play', 'explore', 'end']) $('#' + k).hidden = k !== s;
-  clearTimeout(wait); toast(); $('#place').hidden = true; delete body.dataset.card; delete body.dataset.find; delete body.dataset.tray; world.setHover(null);
-  world.spin = s === 'start' && setup.region === 'world'; world.labels(s === 'explore'); world.rings(s !== 'start');
-}
-function home() { round = memory = null; world.clear(); show('start'); drawSetup(); world.view(setup.region, pagePad(), 1600); }
+const PAGES = ['start', 'setup', 'recall', 'progress', 'end'];
+app.show = s => {
+  app.screen = body.dataset.screen = s; for (const k of [...PAGES, 'play', 'explore']) $('#' + k).hidden = k !== s;
+  toast(); untip(); $('#place').hidden = true; for (const k of ['card', 'find', 'tray']) delete body.dataset[k]; if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+  world.setHover(null); world.spin = s === 'start'; world.labels(s === 'explore'); world.rings(['play', 'explore', 'progress'].includes(s)); if (PAGES.includes(s)) $('#' + s).scrollTop = 0;
+  if (s !== 'start' && !history.state?.inside) history.pushState({ inside: 1 }, ''); // so the phone's Back button returns to the start, not to another site
+};
+const stop = () => { quiz.stop(); mystery.stop(); atlas.stop(); };
+app.home = () => { stop(); world.clear(); app.show('start'); drawStart(); world.view('world', pagePad(), 1400); };
+app.back = () => { if (history.state?.inside) history.back(); else app.home(); };
+app.go = s => {
+  stop(); world.clear(); app.show(s);
+  if (s === 'setup') { drawSetup(); world.view(setup.region, pagePad(), 1200); } else if (s === 'recall') { drawRecall(); world.view(recallRegion(), pagePad(), 1200); } else if (s === 'progress') drawProgress();
+};
+addEventListener('popstate', () => { if ($('#dialog').open) { $('#dialog').close(); history.pushState({ inside: 1 }, ''); } else if (app.screen !== 'start') app.home(); });
 
-/* ------------------------------------------------ a round */
-function play(s) {
-  world.clear(); round = new Round(all, s); memory = null; show('play'); $('#tray').innerHTML = ''; ask(true);
+/* ------------------------------------------------ start */
+function drawStart() {
+  const d = dailyNote(), k = known('p'), met = Object.keys(app.know).length, fresh = !store.get('played', 0) && !met; $('#s-daily').textContent = d.text; $('#go-daily').classList.toggle('done', d.done);
+  $('#warm').hidden = !fresh; $('#s-know').hidden = fresh; $('#s-know').innerHTML = `<span class="bar"><i style="width:${k.n / k.of * 100}%"></i></span> You can place ${k.n} of ${k.of}`;
 }
-const needMap = () => round.setup.answer === 'place';
-const DO = { place: 'Find it on the map', name: 'Which country is this?', flag: 'Which flag is it?', capital: 'What is the capital?' };
-function meter() {
-  const r = round, n = r.i + 1; return `<div class="meter"><span><b>${n}</b> of ${r.total}</span><span><b>${r.points}</b> ${r.points === 1 ? 'point' : 'points'}</span>${r.streak > 1 ? `<span><b>${r.streak}</b> in a row</span>` : ''}<span class="grow"></span><button type="button" class="quiet" data-home>Quit</button></div><div class="track"><i style="width:${(r.i + (r.done ? 1 : 0)) / r.total * 100}%"></i></div>`;
-}
-function ask(first) {
-  const c = round.target, { prompt, answer } = round.setup, lives = round.opts ? 2 : TRIES;
-  body.toggleAttribute('data-find', needMap()); body.toggleAttribute('data-tray', !needMap()); toast();
-  const q = { name: `<div class="big">${esc(c.n)}</div>`, capital: `<div class="big">${esc(c.cap[0])}</div>`, flag: `<img class="flag q" src="flags/${c.id.toLowerCase()}.svg" alt="The flag to identify">`, place: `<div class="big">The country in yellow</div>` }[prompt];
-  const doit = prompt === 'capital' && answer === 'name' ? 'Which country has this capital?' : prompt === 'capital' && answer === 'place' ? 'Find its country on the map' : prompt === 'flag' && answer === 'place' ? 'Find this country on the map' : prompt === 'flag' && answer === 'capital' ? 'What is this country’s capital?' : DO[answer];
-  $('#ask').innerHTML = meter() + `<div class="body">${q}<p class="do">${doit}</p><div class="clue" hidden></div><div class="row"><span class="lives" role="img" aria-label="${lives} tries">${'<i></i>'.repeat(lives)}</span><button type="button" class="quiet" id="hint">Hint</button><button type="button" class="quiet" id="skip">Skip</button></div></div>`;
-  $('#hint').onclick = hint; $('#skip').onclick = () => { round.skip(); reveal(null); };
-  tray(); for (const r of round.results) world.mark(r.id, r.result);
-  if (prompt === 'place') { world.mark(c.id, 'target'); requestAnimationFrame(() => world.frame(c, { pad: playPad(), max: 5 })); }
-  else if (first || !needMap() || world.map.getZoom() > 5.2) requestAnimationFrame(() => world.view(round.setup.ids ? 'world' : round.setup.region, playPad(), 1100));
-}
-function tray() {
-  const t = $('#tray'), { answer } = round.setup; if (needMap()) { t.innerHTML = ''; return; }
-  if (round.opts) {
-    const text = answer !== 'flag'; t.innerHTML = `<div class="opts ${text ? 'text' : ''}">${round.opts.map((o, i) => `<button type="button" class="opt" data-id="${o.id}" ${text ? '' : `aria-label="Flag ${i + 1}"`}><kbd>${i + 1}</kbd>${text ? esc(answer === 'name' ? o.n : o.cap[0]) : flag(o.id)}</button>`).join('')}</div>`;
-    t.querySelectorAll('.opt').forEach(b => b.onclick = () => choose(b)); return;
-  }
-  t.innerHTML = `<form autocomplete="off"><input aria-label="Your answer" placeholder="${answer === 'name' ? 'Type the country' : 'Type the capital'}" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go"><button class="primary">Guess</button></form>`;
-  const inp = t.querySelector('input'); if (!phone() || document.activeElement?.tagName === 'INPUT') inp.focus({ preventScroll: true });
-  t.querySelector('form').onsubmit = e => {
-    e.preventDefault(); if (round.done) return next(); const j = judge(inp.value, round.target, all, answer); if (j.empty) return;
-    if (j.ok) return settle(true, j.exact ? '' : `“${inp.value.trim()}” is close enough.`);
-    const what = j.other && (answer === 'name' ? `That’s a different country: ${j.other.n}` : `${inp.value.trim()} is the capital of ${j.other.n}`);
-    if (settle(false) === 'again') { say(what || 'Not that one. Try again.', true); inp.select(); }
-  };
-}
-function choose(b) {
-  if (round.done) return; const ok = b.dataset.id === round.target.id; b.classList.add(ok ? 'yes' : 'no'); b.disabled = true;
-  const c = byId.get(b.dataset.id); if (!ok && round.setup.answer !== 'name') say(round.setup.answer === 'flag' ? `That’s the flag of ${c.n}` : `That’s the capital of ${c.n}`, true); settle(ok);
-}
-function settle(ok, extra) {
-  const was = round.streak, r = round.answer(ok); if (!r) return;
-  if (r === 'right') { sound.play('right', round.streak); reveal(true, extra); }
-  else if (r === 'out') { sound.play('out'); reveal(false); }
-  else { sound.play('wrong'); lives(); const a = $('#ask'); a.classList.remove('nudge'); void a.offsetWidth; a.classList.add('nudge'); if (was > 1) a.querySelector('.meter').outerHTML = meter().split('<div class="track">')[0]; }
-  return r;
-}
-function lives() { const i = document.querySelectorAll('.lives i'); i.forEach((e, k) => e.classList.toggle('gone', k >= i.length - round.misses)); $('.lives').ariaLabel = `${i.length - round.misses} tries left`; }
-function hint() {
-  if (!round.hint()) return; $('#hint').disabled = true; const c = round.target, { answer } = round.setup, box = $('#ask .clue'); let t;
-  if (round.opts) { const no = round.opts.filter(o => o !== c && !$(`.opt[data-id="${o.id}"]`).disabled).slice(0, 2); no.forEach(o => { const b = $(`.opt[data-id="${o.id}"]`); b.disabled = true; b.classList.add('gone'); }); t = 'Two wrong answers removed'; }
-  else if (answer === 'place') {
-    const near = all.filter(o => o.ct === c.ct).sort((a, b) => d2(a, c) - d2(b, c)).slice(0, 9); world.veil(near.map(o => o.id));
-    t = `It’s in ${CONTINENTS[c.ct]}, somewhere in the lit area`; const lon = near.map(o => o.an[0] - c.an[0]).map(d => c.an[0] + ((d + 540) % 360 - 180)), la = near.map(o => o.an[1]);
-    world.frame({ id: '', sz: 9, an: c.an, bb: [Math.min(...lon) - 4, Math.min(...la) - 4, Math.max(...lon) + 4, Math.max(...la) + 4] }, { pad: playPad(), max: 5 });
-  } else { const w = answer === 'name' ? c.n : c.cap[0]; t = `${[...w][0]}${[...w].slice(1).map(ch => /[\p{L}]/u.test(ch) ? ' _' : ch === ' ' ? '   ' : ' ' + ch).join('')}`; box.style.whiteSpace = 'pre-wrap'; }
-  box.textContent = t; box.hidden = false; $('#tray input')?.focus();
-}
-const d2 = (a, b) => { const x = ((a.an[0] - b.an[0] + 540) % 360 - 180) * Math.cos(b.an[1] / 57.3), y = a.an[1] - b.an[1]; return x * x + y * y; };
-function reveal(ok, extra) { // ok: true, false (out of tries) or null (skipped)
-  const c = round.target, r = round.results.at(-1), col = { right: GREEN, late: AMBER, missed: RED }[r.result], last = round.i + 1 >= round.total;
-  world.veil(null); world.mark(c.id, r.result); world.tell([c.id]); delete body.dataset.find;
-  if (!ok) world.frame(c, { pad: phone() ? { top: 190, bottom: 60, left: 24, right: 24 } : { top: 30, bottom: 60, left: 376, right: 70 }, max: 4.8 });
-  const say_ = ok ? `${['', 'One point', 'Two points', 'Three points'][r.pts]}` : ok === null ? 'Skipped' : 'Out of tries';
-  $('#ask').innerHTML = meter() + `<div class="told" style="--c:${col}">${flag(c.id)}<div><p class="verdict">${say_}</p><h2>${esc(c.n)}</h2><p>${esc(c.cap[0])}</p></div><button type="button" class="primary" id="next">${last ? 'See results' : 'Next'}</button></div>${c.note || extra || twin(c.id) && round.setup.prompt === 'flag' ? `<p class="note">${esc([extra, c.note, twin(c.id) && round.setup.prompt === 'flag' ? `${byId.get(twin(c.id)).n} has almost the same flag, so either one counts.` : ''].filter(Boolean).join(' '))}</p>` : ''}`;
-  $('#next').onclick = next; document.querySelectorAll('.opt').forEach(b => { b.disabled = true; if (b.dataset.id === c.id) b.classList.add('yes'); }); const f = $('#tray input'); if (f) { f.disabled = true; f.closest('form').hidden = true; }
-  $('#next').focus({ preventScroll: true }); clearTimeout(wait); if (ok && !c.note && !last) wait = setTimeout(next, 1900);
-}
-function next() { clearTimeout(wait); if (!round?.done) return; world.tell([]); if (round.next()) ask(); else finish(); }
+const WARM = ['US', 'BR', 'AU', 'IN', 'EG', 'CA', 'CN', 'FR', 'ZA', 'JP', 'IT', 'AR', 'MX', 'RU'];
+$('#warm').onclick = () => play({ prompt: 'name', answer: 'place', style: 'type', region: 'world', count: 5, ids: [...WARM].sort(() => Math.random() - .5).slice(0, 5), warm: true, mode: 'calm' });
+$('#go-daily').onclick = () => playMystery(true); $('#go-quiz').onclick = () => app.go('setup'); $('#go-learn').onclick = () => app.go('progress'); $('#go-recall').onclick = () => app.go('recall'); $('#go-explore').onclick = explore;
 
-/* map clicks */
-function place(p, id) {
-  const i = world.info(id), c = round.target; if (!i) return; const as = i.play ? id : i.sov;
-  if (!as) return say(`${i.name} isn’t part of the game`, false, p);
-  if (round.results.some(r => r.id === as) && as !== c.id && !(round.setup.prompt === 'flag' && twin(c.id) === as)) return say(`You’ve already done ${byId.get(as).n}`, false, p);
-  const ok = as === c.id || round.setup.prompt === 'flag' && twin(c.id) === as; ping(p, ok ? GREEN : RED);
-  const via = !i.play ? `${i.name} belongs to ${byId.get(as).n}` : byId.get(as).n; const r = settle(ok, ok && !i.play ? `${i.name} belongs to ${c.n}, so it counts.` : '');
-  if (!ok) { say(i.play ? `That’s ${via}` : via, true, p); if (r === 'again') { world.mark(as, 'wrong'); setTimeout(() => round && !round.results.some(x => x.id === as) && as !== round.target?.id && world.mark(as, ''), 1100); } }
+/* ------------------------------------------------ help and settings */
+function help() {
+  openDialog('How to play', `
+  <h3>Moving the map</h3><p>${touch ? 'Drag with one finger to turn the globe. Pinch with two fingers to zoom. Double-tap to zoom in.' : 'Drag to turn the globe. Scroll, or use the + and − buttons, to zoom.'} Small countries have a <b>white circle</b>: ${tap} the circle.</p>
+  <h3>The games</h3><dl>
+  <dt>Mystery country</dt><dd>One country is hidden. Guess any country: the map turns <b>red when you are close</b> and blue when you are far, and an arrow shows which way to look. Everybody gets the same country each day.</dd>
+  <dt>Quiz</dt><dd>You choose what you see (a flag, a name, a capital, an outline) and how you answer (on the map, or by name, flag or capital).</dd>
+  <dt>Practise</dt><dd>We show you new countries, then ask about them. The ones you miss come back sooner, the ones you know come back later.</dd>
+  <dt>Name them all</dt><dd>Type every country you can remember.</dd></dl>
+  <h3>Points in a relaxed quiz</h3><table><tr><td>Right first time</td><td>3 points</td></tr><tr><td>Second try</td><td>2 points</td></tr><tr><td>Third try</td><td>1 point</td></tr><tr><td>Using a hint</td><td>1 point less</td></tr></table>
+  <p>After a wrong answer on the map, we tell you how far to go and in which direction. In “60 seconds” and “Three lives” you get one try for each country and one point for each right answer.</p>
+  ${touch ? '' : '<h3>Keys</h3><p><kbd>1</kbd> to <kbd>4</kbd> pick an answer, <kbd>Enter</kbd> goes on, <kbd>H</kbd> gives a hint.</p>'}
+  <h3>Which countries?</h3><p>The 193 members of the United Nations, Vatican City and Palestine, plus Kosovo and Taiwan, which you can switch off in settings. Territories such as Greenland count as the country they belong to.</p>`);
 }
-let tt; function say(t, bad, p) { const e = $('#toast'), a = $('#ask').getBoundingClientRect(); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); const w = e.offsetWidth / 2 + 8; let x = p ? p.x : innerWidth / 2, y = p ? p.y - 18 : a.bottom + 54; if (!p && !phone()) { const f = $('#tray').getBoundingClientRect(), up = $('#tray').childElementCount; x = up ? f.left + f.width / 2 : 188; y = up ? f.top - 12 : y; } e.style.left = Math.max(w, Math.min(innerWidth - w, x)) + 'px'; e.style.top = Math.max(50, y) + 'px'; clearTimeout(tt); tt = setTimeout(toast, 2400); }
-function toast() { $('#toast').className = ''; }
-function ping(p, c) { const e = document.createElement('div'); e.className = 'ping'; e.style.cssText = `left:${p.x}px;top:${p.y}px;--c:${c}`; body.append(e); setTimeout(() => e.remove(), 900); }
+let install = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; });
+function settings() {
+  const S = app.settings, sw = (id, on, t, d) => `<label class="switch"><span><b>${t}</b><small>${d}</small></span><input type="checkbox" role="switch" id="${id}" ${on ? 'checked' : ''}></label>`;
+  const app_ = matchMedia('(display-mode: standalone)').matches, ios = /iP(hone|ad|od)/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const d = openDialog('Settings', sw('x-snd', sound.on, 'Sound', 'A note for right and wrong answers') + sw('x-auto', S.auto, 'Go on by itself', 'Move to the next question after a right answer') + sw('x-mot', world.motion, 'Moving water', 'Turn off to save battery') + sw('x-safe', S.safe, 'Colour-blind colours', 'Blue, yellow and orange instead of green, orange and red') + sw('x-part', S.partial, 'Kosovo and Taiwan', 'Include these two, which are not UN members') +
+    (app_ ? '' : install ? '<button type="button" class="quiet wide" id="x-app">Install Landfall as an app</button>' : ios ? '<p class="small">To add Landfall to your home screen, open your browser’s Share menu and choose “Add to Home Screen”.</p>' : '') + '<button type="button" class="quiet wide" id="x-share">Share Landfall with a friend</button><button type="button" class="quiet wide danger" id="x-wipe">Erase my progress and scores</button>');
+  const on = (id, f) => d.querySelector(id).onchange = e => f(e.target.checked);
+  on('#x-snd', v => { sound.on = v; if (v) sound.play('right'); }); on('#x-auto', v => setting('auto', v)); on('#x-mot', v => { world.motion = v; store.set('motion', v); });
+  on('#x-safe', v => { setting('safe', v); body.toggleAttribute('data-safe', v); world.palette = v ? 'safe' : 'plain'; }); on('#x-part', v => { setting('partial', v); redraw(); });
+  const a = d.querySelector('#x-app'); if (a) a.onclick = async () => { install.prompt(); await install.userChoice; install = null; d.close(); }; d.querySelector('#x-share').onclick = () => { d.close(); share('Landfall: learn every country in the world by playing.', address()); };
+  const w = d.querySelector('#x-wipe'); w.onclick = () => { if (!w.dataset.sure) { w.dataset.sure = 1; w.textContent = 'Press again to erase everything'; return; } for (const k of ['know', 'best', 'daily', 'tips', 'played']) try { localStorage.removeItem('landfall.' + k); } catch { /* nothing saved */ } for (const k of Object.keys(app.know)) delete app.know[k]; d.close(); app.screen === 'start' ? redraw() : app.back(); };
+}
+const redraw = () => ({ start: drawStart, setup: drawSetup, recall: drawRecall, progress: () => drawProgress(false) })[app.screen]?.();
+$$('[data-help]').forEach(b => b.onclick = help); $$('[data-settings]').forEach(b => b.onclick = settings); $$('[data-back]').forEach(b => b.onclick = () => app.back());
 
-/* ------------------------------------------------ result */
-function finish() {
-  const r = round, t = r.tally(), pct = Math.round(r.points / r.maxPoints * 100), k = bestKey(r.setup), best = store.get('best', {}), old = best[k], miss = r.results.filter(x => x.result !== 'right');
-  if (!r.setup.ids && (old == null || pct > old)) { best[k] = pct; store.set('best', best); }
-  sound.play('end'); show('end'); world.tell([]); world.view(r.setup.ids ? 'world' : r.setup.region, pagePad(), 1500);
-  const head = pct === 100 ? 'Flawless' : pct >= 85 ? 'Well travelled' : pct >= 60 ? 'Good crossing' : pct >= 30 ? 'Finding your way' : 'First voyage';
-  const seg = (n, c, l) => n ? { bar: `<i style="flex:${n};background:${c}"></i>`, key: `<span style="--c:${c}"><b>${n}</b> ${l}</span>` } : { bar: '', key: '' }, s = [seg(t.right, '#1f9d5c', 'first try'), seg(t.late, '#f39a2d', 'with help'), seg(t.missed, '#d9483b', 'missed')];
-  $('#end').innerHTML = `<h1>${head}</h1><p class="sum">${r.points} of ${r.maxPoints} points, ${pct}%.${r.bestStreak > 2 ? ` Longest run: ${r.bestStreak} in a row.` : ''}${!r.setup.ids && old != null ? pct > old ? ` Up from your best of ${old}%.` : ` Your best is ${Math.max(old, pct)}%.` : ''}</p><div class="split">${s.map(x => x.bar).join('')}</div><div class="key">${s.map(x => x.key).join('')}</div>
-  <div class="acts">${miss.length ? `<button type="button" class="primary" id="again-miss">Practise ${miss.length === 1 ? 'this one' : `these ${miss.length}`}</button>` : '<button type="button" class="primary" id="again">Play again</button>'}${miss.length ? '<button type="button" class="quiet" id="again">Play again</button>' : ''}<button type="button" class="quiet" data-home>Change game</button></div>
-  ${miss.length ? `<h2>To remember</h2><ul>${miss.map(x => row(byId.get(x.id), x.result === 'late' ? 'with help' : 'missed')).join('')}</ul>` : ''}`;
-  $('#again').onclick = () => play({ ...r.setup }); if (miss.length) $('#again-miss').onclick = () => play({ ...r.setup, count: 0, ids: miss.map(x => x.id) }); wireRows();
-}
-const row = (c) => `<li><button type="button" data-go="${c.id}"><span class="fl">${flag(c.id)}</span><span><b>${esc(c.n)}</b><small>${esc(c.cap[0])}</small></span></button></li>`;
-function wireRows() { document.querySelectorAll('#end [data-go]').forEach(b => b.onclick = () => { const c = byId.get(b.dataset.go); world.tell([c.id]); world.frame(c, { pad: pagePad(), max: 5 }); }); }
-
-/* ------------------------------------------------ name them all */
-function playMemory() {
-  world.clear(); round = null; memory = { all: list(), found: new Set(), t0: Date.now() }; show('play'); body.dataset.tray = ''; const m = memory;
-  $('#ask').innerHTML = `<div class="meter"><span><b id="m-n">0</b> of ${m.all.length}</span><span id="m-t">0:00</span><span class="grow"></span><button type="button" class="quiet" id="m-end">Finish</button><button type="button" class="quiet" data-home>Quit</button></div><div class="track"><i style="width:0"></i></div>`;
-  $('#tray').innerHTML = `<div class="press" hidden></div><form autocomplete="off"><input aria-label="Country name" placeholder="Type any country${setup.region === 'world' ? '' : ' in ' + CONTINENTS[setup.region]}" autocorrect="off" spellcheck="false"></form>`;
-  const inp = $('#tray input'), press = $('#tray .press'); inp.focus({ preventScroll: true });
-  const take = c => { m.found.add(c.id); world.mark(c.id, 'right'); world.tell([...m.found]); inp.value = ''; press.hidden = true; sound.play('right', m.found.size % 8); $('#m-n').textContent = m.found.size; $('#ask .track i').style.width = m.found.size / m.all.length * 100 + '%'; if (!world.front(c.an) || world.map.getZoom() > 3) world.fly({ center: c.an, zoom: Math.min(world.map.getZoom(), 3) }, 700); if (m.found.size === m.all.length) endMemory(); };
-  const look = enter => { const { hit, wait: w } = recall(inp.value, all, m.found); press.hidden = true; if (!hit) { if (enter && inp.value.trim()) { const near = m.all.filter(c => !m.found.has(c.id) && judge(inp.value, c, all).ok); near.length === 1 ? take(near[0]) : say('No country by that name', true); } return; }
-    if (!m.all.includes(hit)) return enter && say(`${hit.n} isn’t in this set`, true); if (m.found.has(hit.id)) return enter && (say(`You already have ${hit.n}`), inp.select()); if (w && !enter) { press.textContent = `Press Enter for ${hit.n}`; press.hidden = false; return; } take(hit); };
-  inp.oninput = () => look(false); $('#tray form').onsubmit = e => { e.preventDefault(); look(true); }; $('#m-end').onclick = endMemory;
-  const clock = setInterval(() => { if (memory !== m) return clearInterval(clock); const s = Math.floor((Date.now() - m.t0) / 1000); $('#m-t') && ($('#m-t').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`); }, 500);
-  requestAnimationFrame(() => world.view(setup.region, phone() ? { top: 70, bottom: 90, left: 0, right: 0 } : { top: 20, bottom: 90, left: 376, right: 66 }, 1200));
-}
-function endMemory() {
-  const m = memory, s = Math.floor((Date.now() - m.t0) / 1000), miss = m.all.filter(c => !m.found.has(c.id)); memory = null; show('end'); sound.play('end'); world.tell([]); miss.forEach(c => world.mark(c.id, 'missed')); world.view(setup.region, pagePad(), 1500);
-  const k = 'recall/' + setup.region, best = store.get('best', {}), old = best[k]; if (old == null || m.found.size > old) { best[k] = m.found.size; store.set('best', best); }
-  $('#end').innerHTML = `<h1>${m.found.size} of ${m.all.length}</h1><p class="sum">in ${s < 60 ? `${s} seconds` : `${Math.floor(s / 60)} min ${s % 60} s`}.${old != null ? ` Your best is ${Math.max(old, m.found.size)}.` : ''}</p><div class="acts"><button type="button" class="primary" id="again">Try again</button><button type="button" class="quiet" data-home>Change game</button></div>${miss.length ? `<h2>The ones that got away</h2><ul>${miss.map(row).join('')}</ul>` : ''}`; $('#again').onclick = playMemory; wireRows();
-}
-
-/* ------------------------------------------------ explore */
-$('#all').innerHTML = all.map(c => `<option value="${esc(c.n)}">`).join('');
-function explore() { world.clear(); round = memory = null; show('explore'); world.view(setup.region, { top: 0, bottom: 0, left: 0, right: 0 }, 1300); }
-const people = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' billion' : n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' million' : Math.round(n / (n < 1e5 ? 100 : 1000)) * (n < 1e5 ? 100 : 1000) >= 1000 ? (Math.round(n / 100) * 100).toLocaleString('en') : String(n);
-function card(id, go) {
-  const i = world.info(id); if (!i) { $('#place').hidden = true; delete body.dataset.card; world.clear(); return; } const c = byId.get(i.play ? id : i.sov); world.clear(); world.mark(id, 'target'); const el = $('#place'); body.dataset.card = '';
-  el.innerHTML = `<button type="button" class="x" aria-label="Close">×</button>` + (i.play ? `${flag(c.id)}<h2>${esc(c.n)}</h2><dl><dt>Capital</dt><dd>${esc(c.cap[0])}</dd><dt>People</dt><dd>${people(c.pop)}</dd><dt>Area</dt><dd>${c.km2 < 10 ? c.km2 : Math.round(c.km2).toLocaleString('en')} km²</dd><dt>${c.lang.length > 1 ? 'Languages' : 'Language'}</dt><dd>${esc(c.lang.join(', '))}</dd></dl>${c.note ? `<p class="note">${esc(c.note)}</p>` : ''}` : `${c ? flag(c.id) : ''}<h2>${esc(i.name)}</h2><p class="note">${c ? `Belongs to ${esc(c.n)}. In the game it counts as ${esc(c.n)}.` : 'Not a sovereign state in this game, so you won’t be asked for it.'}</p>`);
-  el.hidden = false; el.querySelector('.x').onclick = () => card(null); if (go && i.play) world.frame(c, { max: 6 });
-}
-$('#find').onsubmit = e => { e.preventDefault(); const v = $('#find-in').value, c = all.find(c => judge(v, c, all).ok); c ? (card(c.id, true), $('#find-in').value = '', $('#find-in').blur()) : v && say('No country by that name', true); };
-$('#find-in').oninput = e => { const c = all.find(c => c.n === e.target.value); if (c && e.inputType !== 'insertText') $('#find').requestSubmit(); };
-
-/* ------------------------------------------------ boot */
-try { world = await createWorld('map', all); } catch (e) { console.error(e); $('#loading').innerHTML = `<p>The map could not load.<br>Check your connection, and that WebGL is on in your browser, then reload.</p>`; throw e; }
-const { map } = world; globalThis.landfall = { world, get round() { return round; } };
-const canHover = matchMedia('(hover: hover)').matches; let hv = 0;
-map.on('click', e => { const id = world.at(e.point); if (screen === 'explore') card(id); else if (screen === 'play' && round && !round.done && needMap() && id) place(e.point, id); });
-map.on('mousemove', e => { if (!canHover || !(screen === 'explore' || screen === 'play' && round && !round.done && needMap())) return world.setHover(null); const n = performance.now(); if (n - hv < 40 || map.isMoving()) return; hv = n; world.setHover(world.at(e.point) || null); });
+/* ------------------------------------------------ the map */
+const canHover = matchMedia('(hover: hover)').matches; let hv = 0, held, lastTap = -1e9;
+const press = e => { const id = world.at(e.point, quiz.round?.target?.id); if (app.screen === 'explore') card(id); else if (app.screen === 'play') mystery.on ? pickOnMap(e.point, id) : place(e.point, id); };
+map.on('click', e => { // on a touch screen, wait a moment in case this is the first half of a double-tap to zoom: that must not count as an answer
+  if (!touch || !(app.screen === 'play' && body.hasAttribute('data-find'))) return press(e);
+  const t = e.originalEvent.timeStamp, twice = t - lastTap < 320; lastTap = twice ? -1e9 : t; clearTimeout(held); held = null; if (!twice) held = setTimeout(() => { held = null; press(e); }, 270);
+});
+map.on('movestart', () => { if (held && map.isZooming()) { clearTimeout(held); held = null; } });
+map.on('mousemove', e => { if (!canHover || !(app.screen === 'explore' || app.screen === 'play' && body.hasAttribute('data-find') && !quiz.round?.done)) return world.setHover(null); const n = performance.now(); if (n - hv < 40 || map.isMoving()) return; hv = n; world.setHover(world.at(e.point) || null); });
 map.on('mouseout', () => world.setHover(null)); map.on('mousedown', () => world.spin = false); map.on('touchstart', () => world.spin = false);
 $('#zin').onclick = () => map.zoomIn(); $('#zout').onclick = () => map.zoomOut();
-$('#zfit').onclick = () => world.view(round?.setup.ids ? 'world' : setup.region, screen === 'play' ? playPad() : screen === 'explore' ? undefined : pagePad(), 1200);
-$('#snd').ariaPressed = String(sound.on); $('#snd').onclick = e => { sound.on = !sound.on; e.currentTarget.ariaPressed = String(sound.on); };
-world.motion = store.get('motion', world.motion); $('#mot').ariaPressed = String(world.motion); $('#mot').onclick = e => { world.motion = !world.motion; store.set('motion', world.motion); e.currentTarget.ariaPressed = String(world.motion); };
-document.addEventListener('click', e => { if (e.target.closest('[data-home]')) home(); });
+$('#zfit').onclick = () => { const s = quiz.round?.setup; world.view(s && !s.ids ? s.region : 'world', app.screen === 'play' ? playPad() : undefined, 1200); };
+world.motion = store.get('motion', world.motion); body.toggleAttribute('data-safe', !!app.settings.safe);
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return; const typing = e.target.tagName === 'INPUT' && !['radio', 'checkbox'].includes(e.target.type);
-  if (screen === 'play' && round) { if (e.key === 'Enter' && round.done && e.target.id !== 'next' && !e.target.closest('[data-home]')) { e.preventDefault(); next(); } else if (!typing && /^[1-4]$/.test(e.key) && round.opts) document.querySelectorAll('.opt')[e.key - 1]?.click(); else if (!typing && e.key === 'h') $('#hint')?.click(); }
-  if (e.key === 'Escape') { if (screen === 'explore' && !$('#place').hidden) card(null); else if (screen === 'explore' || screen === 'end') home(); }
+  if (e.ctrlKey || e.metaKey || e.altKey || $('#dialog').open) return; keys(e, e.target.tagName === 'INPUT' && !['radio', 'checkbox'].includes(e.target.type));
+  if (e.key === 'Escape') { if (app.screen === 'explore' && cardOpen()) card(null); else if (!['start', 'play'].includes(app.screen)) app.back(); }
 });
-let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (screen === 'start' || screen === 'end') world.view(setup.region, pagePad(), 300); }, 200); });
-home(); world.view(setup.region, pagePad(), 0);
+/* Phone keyboards: some browsers shrink the page, others slide the keyboard over it. Keep the answer box above it either way. */
+const vv = window.visualViewport; let base = 0;
+const fit = () => { if (!vv) return; const under = Math.max(0, innerHeight - vv.height - vv.offsetTop), zoomed = vv.scale > 1.05; body.style.setProperty('--kb', (zoomed ? 0 : under) + 'px'); body.style.setProperty('--vt', (zoomed ? 0 : vv.offsetTop) + 'px'); base = Math.max(base, innerHeight); body.toggleAttribute('data-kb', !zoomed && (under > 120 || touch && phone() && base - innerHeight > 120)); };
+vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit); addEventListener('orientationchange', () => { base = 0; }); fit();
+let rz, width = innerWidth; addEventListener('resize', () => { fit(); clearTimeout(rz); rz = setTimeout(() => { if (width === innerWidth && touch) return; width = innerWidth; const s = app.screen; if (PAGES.includes(s) && s !== 'end') world.view(s === 'setup' ? setup.region : s === 'recall' ? recallRegion() : 'world', pagePad(), 300); else if (s === 'play') $('#zfit').click(); }, 200); });
+
+/* ------------------------------------------------ begin */
+wireExplore(); globalThis.landfall = { app, world, get round() { return quiz.round; }, get mystery() { return mystery.answer; } };
+if (history.state?.inside) history.replaceState(null, ''); app.home(); world.view('world', pagePad(), 0);
+function challenge() {
+  const c = location.hash.startsWith('#c=') && fromLink(location.hash.slice(3)); if (!c) return;
+  const used = () => { if (location.hash.startsWith('#c=')) history.replaceState(history.state, '', location.pathname + location.search); }; // the link stays until it is taken or closed, so a reload does not lose it
+  const { seed, score, ...s } = c, n = pool(app.all, s).length, d = openDialog('You’ve been challenged', `<p>Your friend scored <b>${s.mode === 'calm' ? score + '%' : score}</b>. You get the same questions in the same order.</p><dl class="plain"><dt>You see</dt><dd>${PROMPTS[s.prompt]}</dd><dt>You</dt><dd>${ANSWERS[s.answer]}</dd><dt>Where</dt><dd>${CONTINENTS[s.region]}</dd><dt>Length</dt><dd>${s.mode === 'calm' ? plural(s.count && s.count < n ? s.count : n, 'country', 'countries') : MODES[s.mode]}</dd></dl><button type="button" class="primary wide" id="x-dare">Take the challenge</button>`);
+  d.addEventListener('close', used, { once: true });
+  d.querySelector('#x-dare').onclick = () => { used(); d.close(); play({ ...s, seed, rival: score }); };
+}
+challenge(); addEventListener('hashchange', challenge);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* works without */ });

@@ -1,0 +1,17 @@
+{
+  "name": "Landfall: learn every country",
+  "short_name": "Landfall",
+  "description": "Flags, names, capitals and a new mystery country every day, on a globe you can zoom into.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#cfe6ea",
+  "theme_color": "#cfe6ea",
+  "categories": ["games", "education"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
